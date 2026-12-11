@@ -1202,6 +1202,7 @@ test(
     })
     expect(ordinaryAfter?.rowId).not.toBe(firstOrdinaryRow)
     expect(await listQuestions($)).toStrictEqual([
+      { id: 'Q1', text },
       { id: 'Q2', text },
     ])
 

@@ -35,12 +35,12 @@ Beside the conversation:
 │ 14:05 ✔ T1 Read the current checkout code          │
 ╰────────────────────────────────────────────────────╯
 ╭────────────────────────────────────────────────────╮
-│ Open questions 1 · ( ) answered · ↑ scroll back    │
+│ Open questions 1 · ( ) answered · ↑… [ close all ] │
 │ 14:05 ( ) ↑ Q1 Should a saved cart expire after 30 │
 │             days?                                  │
 ╰────────────────────────────────────────────────────╯
 ╭────────────────────────────────────────────────────╮
-│ Answered 1 · ( ) done · ↑ scroll back              │
+│ Answered 1 · ( ) done · ↑ scroll ba… [ close all ] │
 │ 14:05 ( ) A1 Why not keep carts in the browser?    │
 │        ↑  They would be lost when the person       │
 │           changes device, so they are kept on the  │
@@ -79,11 +79,14 @@ In the panel, each box with its own scrolling list:
   yourself, or the `↑` to scroll the conversation back to where Claude asked it (fullscreen mode).
   When auto mode blocks something Claude tried to do, it shows up here too, so you know
   to approve it in `/permissions` (under Recently denied). It comes off by itself once that action
-  goes through, or press its `( )`.
+  goes through. Claude also takes it off once it no longer needs that action (it did the job another
+  way or dropped it), and says so in its reply. Or press its `( )`, or `[ close all ]` at the top of
+  the box to take off every open question it shows (left out in a box too narrow for it).
 - **Answered.** The questions you asked, each with a short version of Claude's answer, so the
-  answer stays in view after the full reply has scrolled away. Press `( )` to check an entry off, or
-  the `↑` beside the answer to scroll the conversation back to the full one (fullscreen mode). The
-  newest 30 are kept.
+  answer stays in view after the full reply has scrolled away. Press `( )` to check an entry off,
+  `[ close all ]` at the top of the box to check off every entry it shows, or the `↑` beside the answer
+  to scroll the conversation back to the full one (fullscreen mode). In a box too narrow for it, the
+  `[ close all ]` button is left out. The newest 30 are kept.
 - **Design points.** The points of a plan that still need deciding, in the plan's order: not
   settled yet, being discussed, or settled with the decision in a line or two. Claude takes them
   one at a time and marks one settled only when you have agreed. The box is drawn only while there

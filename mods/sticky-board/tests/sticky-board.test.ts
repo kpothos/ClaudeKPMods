@@ -889,6 +889,90 @@ test(
 )
 
 test(
+  'Open questions close all removes all shown entries, resets its offset, and obeys visibility limits',
+  async ($: any, on: any) => {
+    const writes: any[] = []
+    on('state.set', async (_$: any, e: any, next: any) => {
+      writes.push(e)
+
+      return next(e)
+    })
+    const latestOffsets = (): any =>
+      writes.filter(
+        event =>
+          event.plugin === 'sticky-board' && event.key === 'scroll',
+      ).at(-1)?.value
+
+    setup(on)
+    await clearBoard($)
+
+    const ui = await $.ui.mount(PANE('dock', 100, 15))
+    await ui.drawn()
+    expect(
+      await ui.find({ type: 'Button', key: 'questions-close-all' }),
+    ).toBeUndefined()
+
+    await $.tool.call({
+      tool: QUESTIONS_TOOL,
+      add: Array.from(
+        { length: 10 },
+        (_, index) =>
+          `Seen question ${String(index + 1).padStart(2, '0')}?`,
+      ),
+      resolve: [],
+    })
+    await ui.drawn()
+    expect(
+      await ui.find({ type: 'Button', key: 'questions-close-all' }),
+    ).toMatchObject({
+      key: 'questions-close-all',
+      props: {
+        label: 'close all',
+      },
+    })
+
+    await ui.press({ key: 'questions-down' })
+    await ui.drawn()
+    expect(latestOffsets().questions).toBeGreaterThan(0)
+
+    await ui.press({ key: 'questions-close-all' })
+
+    expect(await listQuestions($)).toStrictEqual([])
+    expect(latestOffsets()).toMatchObject({ questions: 0 })
+
+    const tree = await ui.drawn()
+    const questionBox = borderedBoxes(tree)[1]
+    expect(textOf(questionBox)).toContain('No open questions.')
+    expect(textOf(questionBox)).not.toContain('Seen question')
+    expect(
+      await ui.find({ type: 'Button', key: 'questions-up' }),
+    ).toBeUndefined()
+    expect(
+      await ui.find({ type: 'Button', key: 'questions-close-all' }),
+    ).toBeUndefined()
+
+    await $.tool.call({
+      tool: QUESTIONS_TOOL,
+      add: ['Narrow question?'],
+      resolve: [],
+    })
+    await ui.unmount()
+
+    const narrow = await $.ui.mount(PANE('dock', 33, 30))
+    const narrowTree = await narrow.drawn()
+    expect(textOf(borderedBoxes(narrowTree)[1])).toContain('Q11')
+    expect(
+      await narrow.find({
+        type: 'Button',
+        key: 'questions-close-all',
+      }),
+    ).toBeUndefined()
+
+    await narrow.unmount()
+  },
+)
+
+test(
   'AskUserQuestion places a question on the board before the dialog and removes it when answered',
   async ($: any, on: any) => {
     const { controls } = setup(on)
@@ -1123,7 +1207,7 @@ test(
     const rows = boxRows(tree, 2).join('\n')
 
     expect(answeredText).toContain(
-      ' Answered  2 · ( ) done · ↑ scroll back',
+      ' Answered  2 · ( ) done · ↑ scroll backclose all',
     )
     expect(answeredText).not.toContain('Use Postgres.')
     expect(rowWith(tree, 2, 'How should data be stored?')).toContain(
@@ -1266,7 +1350,7 @@ test(
     tree = await ui.drawn()
     let answeredText = textOf(borderedBoxes(tree)[2])
     expect(answeredText).toContain(
-      ' Answered  1 · ( ) done · ↑ scroll back',
+      ' Answered  1 · ( ) done · ↑ scroll backclose all',
     )
     expect(answeredText).toContain('A1 Older answered question?')
     expect(answeredText).toContain('Older answer.')
@@ -1327,6 +1411,91 @@ test(
 )
 
 test(
+  'Answered close all removes all shown entries, resets its offset, and obeys visibility limits',
+  async ($: any, on: any) => {
+    const writes: any[] = []
+    on('state.set', async (_$: any, e: any, next: any) => {
+      writes.push(e)
+
+      return next(e)
+    })
+    const latestOffsets = (): any =>
+      writes.filter(
+        event =>
+          event.plugin === 'sticky-board' && event.key === 'scroll',
+      ).at(-1)?.value
+
+    setup(on)
+    await clearBoard($)
+
+    const ui = await $.ui.mount(PANE('dock', 100, 15))
+    await ui.drawn()
+    expect(
+      await ui.find({ type: 'Button', key: 'answers-close-all' }),
+    ).toBeUndefined()
+
+    for (let index = 1; index <= 6; index += 1) {
+      await $.tool.call({
+        tool: ANSWERED_TOOL,
+        question: `Seen answered question ${String(index).padStart(2, '0')}?`,
+        answer: `Seen answer ${String(index).padStart(2, '0')}.`,
+      })
+    }
+
+    await ui.drawn()
+    expect(
+      await ui.find({ type: 'Button', key: 'answers-close-all' }),
+    ).toMatchObject({
+      key: 'answers-close-all',
+      props: {
+        label: 'close all',
+      },
+    })
+
+    await ui.press({ key: 'answers-down' })
+    await ui.drawn()
+    expect(latestOffsets().answers).toBeGreaterThan(0)
+
+    await ui.press({ key: 'answers-close-all' })
+
+    expect(latestOffsets()).toMatchObject({ answers: 0 })
+
+    const tree = await ui.drawn()
+    const answerBox = borderedBoxes(tree)[2]
+    expect(textOf(answerBox)).toContain('No answered questions yet.')
+    expect(textOf(answerBox)).not.toContain('Seen answered question')
+    expect(
+      await ui.find({ type: 'Button', key: 'answers-up' }),
+    ).toBeUndefined()
+    expect(
+      await ui.find({ type: 'Button', key: 'answers-close-all' }),
+    ).toBeUndefined()
+
+    const narrowAnswer = await $.tool.call({
+      tool: ANSWERED_TOOL,
+      question: 'Narrow answered question?',
+      answer: 'Narrow answer.',
+    })
+    expect(narrowAnswer).toStrictEqual({
+      result: 'Added to the Answered box as A7.',
+    })
+    await ui.unmount()
+
+    const narrow = await $.ui.mount(PANE('dock', 27, 30))
+    const narrowTree = await narrow.drawn()
+    expect(textOf(borderedBoxes(narrowTree)[2])).toContain('A7')
+    expect(
+      await narrow.find({
+        type: 'Button',
+        key: 'answers-close-all',
+      }),
+    ).toBeUndefined()
+
+    await narrow.unmount()
+  },
+)
+
+test(
   'answered tool keeps only the newest 30 entries without reusing an evicted label',
   async ($: any, on: any) => {
     setup(on)
@@ -1345,7 +1514,7 @@ test(
     let all = textOf(tree)
 
     expect(borderedBoxes(tree)).toHaveLength(1)
-    expect(all).toContain(' Answered  30 · ( ) done · ↑ scroll back')
+    expect(all).toContain(' Answered  30 · ( ) done · ↑ scroll backclose all')
     expect(all).toContain('A31 Question 31?')
     expect(all.indexOf('Question 31?')).toBeGreaterThanOrEqual(0)
     expect(all.indexOf('Question 30?')).toBeGreaterThanOrEqual(0)

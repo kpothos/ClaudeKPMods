@@ -278,7 +278,7 @@ test(
     let rows = boxRows(tree, 1)
 
     expect(rows[0]).toBe(
-      ' Open questions  2 · ( ) answered · ↑ scroll back',
+      ' Open questions  2 · ( ) answered · ↑ scroll backclose all',
     )
     expect(fromLabel(rows[1] ?? '', 'Q2')).toBe(`Q2 ${firstBlock}`)
     expect(fromLabel(rows[2] ?? '', 'Q1')).toBe(
@@ -311,7 +311,7 @@ test(
     rows = boxRows(tree, 1)
 
     expect(rows[0]).toBe(
-      ' Open questions  2 · ( ) answered · ↑ scroll back',
+      ' Open questions  2 · ( ) answered · ↑ scroll backclose all',
     )
     expect(fromLabel(rows[1] ?? '', 'Q3')).toBe(`Q3 ${secondBlock}`)
     expect(fromLabel(rows[2] ?? '', 'Q1')).toBe(
@@ -350,7 +350,7 @@ test(
     const rows = boxRows(tree, 1)
 
     expect(rows[0]).toBe(
-      ' Open questions  1 · ( ) answered · ↑ scroll back',
+      ' Open questions  1 · ( ) answered · ↑ scroll backclose all',
     )
     expect(rows.filter(row => row.includes(blocked))).toHaveLength(1)
     expect(fromLabel(rowWith(tree, 1, blocked), 'Q1')).toBe(
@@ -445,7 +445,7 @@ test(
     const tree = await ui.drawn()
 
     expect(boxRows(tree, 1)[0]).toBe(
-      ' Open questions  7 · ( ) answered · ↑ scroll back',
+      ' Open questions  7 · ( ) answered · ↑ scroll backclose all',
     )
 
     for (const [index, text] of expected.entries()) {
@@ -608,7 +608,7 @@ test(
 )
 
 test(
-  'model-facing question and prompt APIs hide and cannot resolve blocked entries',
+  'model-facing question and prompt APIs list blocked entries',
   async ($: any, on: any) => {
     setupClassicBottoms(on)
     setup(on)
@@ -623,15 +623,20 @@ test(
       { command: 'make release' },
     )
 
-    const ui = await $.ui.mount(PANE('dock', 200, 30))
-
     const onlyBlocked = await $.tool.call({
       tool: QUESTIONS_TOOL,
       add: [],
       resolve: [],
     })
-    expect(onlyBlocked.result).toBe('No open questions.')
+    expect(parseQuestions(onlyBlocked)).toStrictEqual([
+      { id: 'Q1', text: blocked },
+    ])
 
+    const questionContext = [
+      "Open questions on the user's sticky board:",
+      `- Q1: ${blocked}`,
+      'If this message answers any of them, or one no longer matters, resolve it with mcp__sticky-board__questions.',
+    ].join('\n')
     const onlyBlockedPrompt = await $.prompt.submit({
       text: 'Continue working.',
       context: ['existing context'],
@@ -640,53 +645,70 @@ test(
     })
     expect(onlyBlockedPrompt).toStrictEqual({
       text: 'Continue working.',
-      context: ['existing context'],
+      context: ['existing context', questionContext],
     })
+  },
+)
 
-    const lowerCaseResolve = await $.tool.call({
-      tool: QUESTIONS_TOOL,
-      add: [],
-      resolve: ['q1'],
-    })
-    expect(lowerCaseResolve.result).toBe('No open questions.')
-    expect(
-      fromLabel(rowWith(await ui.drawn(), 1, blocked), 'Q1'),
-    ).toBe(`Q1 ${blocked}`)
+test(
+  'questions tool resolves blocked ids in either case without restoring them or reusing labels',
+  async ($: any, on: any) => {
+    setupClassicBottoms(on)
+    setup(on)
 
-    const upperCaseResolve = await $.tool.call({
-      tool: QUESTIONS_TOOL,
-      add: [],
-      resolve: ['Q1'],
-    })
-    expect(upperCaseResolve.result).toBe('No open questions.')
-    expect(
-      fromLabel(rowWith(await ui.drawn(), 1, blocked), 'Q1'),
-    ).toBe(`Q1 ${blocked}`)
+    const cases = [
+      { resolve: 'q1', command: 'make lower-case release' },
+      { resolve: 'Q1', command: 'make upper-case release' },
+    ]
+    const ui = await $.ui.mount(PANE('dock', 200, 30))
 
-    const ordinary = await $.tool.call({
-      tool: QUESTIONS_TOOL,
-      add: ['Which release channel?'],
-      resolve: [],
-    })
-    expect(parseQuestions(ordinary)).toStrictEqual([
-      { id: 'Q2', text: 'Which release channel?' },
-    ])
+    for (const { resolve, command } of cases) {
+      await clearBoard($)
 
-    const questionContext = [
-      "Open questions on the user's sticky board:",
-      '- Q2: Which release channel?',
-      'If this message answers any of them, or one no longer matters, resolve it with mcp__sticky-board__questions.',
-    ].join('\n')
-    const withOrdinary = await $.prompt.submit({
-      text: 'Use the stable channel.',
-      wait: false,
-      origin: { kind: 'composer' },
-    })
+      const blocked =
+        `Auto mode blocked Bash(${command}). Approve it in /permissions.`
+      await denyAction(
+        $,
+        `deny-${resolve}`,
+        'Bash',
+        { command },
+      )
 
-    expect(withOrdinary).toStrictEqual({
-      text: 'Use the stable channel.',
-      context: [questionContext],
-    })
+      expect(await listQuestions($)).toStrictEqual([
+        { id: 'Q1', text: blocked },
+      ])
+
+      const resolved = await $.tool.call({
+        tool: QUESTIONS_TOOL,
+        add: [],
+        resolve: [resolve],
+      })
+      expect(resolved).toStrictEqual({ result: 'No open questions.' })
+      expect(await listQuestions($)).toStrictEqual([])
+
+      let tree = await ui.drawn()
+      expect(textOf(tree)).not.toContain(blocked)
+      expect(textOf(borderedBoxes(tree)[1])).toContain(
+        'No open questions.',
+      )
+
+      const nextText = `Question after resolving ${resolve}?`
+      const afterResolve = await $.tool.call({
+        tool: QUESTIONS_TOOL,
+        add: [nextText],
+        resolve: [],
+      })
+      expect(parseQuestions(afterResolve)).toStrictEqual([
+        { id: 'Q2', text: nextText },
+      ])
+      expect(String(afterResolve.result)).not.toContain(blocked)
+
+      tree = await ui.drawn()
+      expect(textOf(tree)).not.toContain(blocked)
+      expect(textOf(borderedBoxes(tree)[1])).toContain(
+        `Q2 ${nextText}`,
+      )
+    }
 
     await ui.unmount()
   },
@@ -724,7 +746,7 @@ test(
     const tree = await ui.drawn()
 
     expect(boxRows(tree, 1)[0]).toBe(
-      ' Open questions  1 · ( ) answered · ↑ scroll back',
+      ' Open questions  1 · ( ) answered · ↑ scroll backclose all',
     )
     expect(fromLabel(rowWith(tree, 1, blocked), 'Q1')).toBe(
       `Q1 ${blocked}`,
@@ -760,6 +782,10 @@ test(
     })
 
     expect(await listQuestions($)).toStrictEqual([
+      {
+        id: 'Q1',
+        text: 'Auto mode blocked Bash(deploy). Approve it in /permissions.',
+      },
       { id: 'Q2', text: 'Which environment should I use?' },
     ])
 
@@ -789,6 +815,10 @@ test(
     })
 
     expect(await listQuestions($)).toStrictEqual([
+      {
+        id: 'Q1',
+        text: 'Auto mode blocked Bash(publish). Approve it in /permissions.',
+      },
       { id: 'Q2', text: 'Explicitly tracked question?' },
     ])
   },
@@ -849,7 +879,7 @@ test(
     const tree = await ui.drawn()
 
     expect(boxRows(tree, 1)[0]).toBe(
-      ' Open questions  1 · ( ) answered · ↑ scroll back',
+      ' Open questions  1 · ( ) answered · ↑ scroll backclose all',
     )
     expect(fromLabel(rowWith(tree, 1, blocked), 'Q1')).toBe(
       `Q1 ${blocked}`,
@@ -987,6 +1017,10 @@ test(
 
     expect(await listQuestions($)).toStrictEqual([
       { id: 'Q1', text: 'Already tracked in this turn?' },
+      {
+        id: 'Q2',
+        text: 'Auto mode blocked Bash(deploy duplicate). Approve it in /permissions.',
+      },
     ])
   },
 )
@@ -1010,7 +1044,7 @@ test(
     const tree = await ui.drawn()
 
     expect(boxRows(tree, 1)[0]).toBe(
-      ' Open questions  2 · ( ) answered · ↑ scroll back',
+      ' Open questions  2 · ( ) answered · ↑ scroll backclose all',
     )
     expect(fromLabel(rowWith(tree, 1, first), 'Q1')).toBe(
       `Q1 ${first}`,

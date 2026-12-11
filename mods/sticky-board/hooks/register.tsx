@@ -31,6 +31,11 @@ const JUMP = ' ↑ '
 const NO_MARK = '   '
 // Columns a three-cell mark takes beyond the one LEAD counts.
 const WIDE = 2
+// The Answered box's button that checks off every entry at once, drawn by the terminal as
+// `[ close all ]`.
+const CLOSE_ALL = 'close all'
+// Columns that button takes in the title row: its brackets and spaces, and one cell before it.
+const CLOSE_ALL_COLUMNS = CLOSE_ALL.length + 5
 // Rows a box spends beside its list: the border's two and the title.
 const CHROME = 3
 // The most rows the board takes above the prompt, where a taller one crowds the transcript.
@@ -87,7 +92,7 @@ const STAGE_LABEL: Record<PrStage, string> = {
 const RULE = `# Sticky board
 The user keeps a board on screen: Tasks, Open questions, Answered, Design points and Pull requests. Keeping them right is your job:
 - mcp__sticky-board__tasks: for any work of more than a couple of steps, put your task list on the board before you start, and send it again each time a task starts or finishes, so the board always shows where you are. If you also have TaskCreate and TaskUpdate, tasks made with those reach the board by themselves: use one or the other, never both for the same task.
-- mcp__sticky-board__questions: when your reply asks the user something you need answered, or leaves a decision to them, add each one, worded so that it makes sense on its own. When the user has answered one, or it no longer matters, resolve it by its id. When auto mode blocks one of your actions, the board shows it to the user by itself: do not add a question for it.
+- mcp__sticky-board__questions: when your reply asks the user something you need answered, or leaves a decision to them, add each one, worded so that it makes sense on its own. When the user has answered one, or it no longer matters, resolve it by its id. When auto mode blocks one of your actions, the board shows it to the user by itself: do not add a question for it. Resolve that entry once it has nothing left for the user to do: the action has since run, or you no longer need it because you did the job another way or dropped it; when you drop it, say so in your reply, so the user still learns it was refused.
 - mcp__sticky-board__answered: when the user asks you a question and you answer it, record it just before you write your answer: their question in a few words and your answer in one or two plain sentences, so they can still see it after your reply has scrolled away. A request to do work is not a question to record.
 - mcp__sticky-board__prs: when you are taking a pull request through to release, report it each time it moves or its health changes: \`stage\` is pre_pr (running every test suite before opening it), open (the pull request is open), ci (CI is running on it), deploy (merged and deploying) or live; \`ok\` says whether everything is fine, and \`status\` says why in a few words. Keep the same \`name\` for it from start to finish.
 - mcp__sticky-board__design: when a plan has design points that are not settled yet, list them, in the plan's order, and send the whole list again each time one changes. Take them one at a time: mark the one you and the user are talking through as discussing, and keep the discussion to it. Mark a point settled only when the user has clearly agreed, and give the decision in a line or two; write the decision into the plan itself as well, since the board is cleared with the conversation. Then take the next unsettled point.
@@ -165,7 +170,15 @@ type Line = {
   jump?: Press | null
 }
 
-type BoxSpec = { name: BoxName; title: string; note: string; empty: string; lines: Line[] }
+type BoxSpec = {
+  name: BoxName
+  title: string
+  note: string
+  empty: string
+  lines: Line[]
+  // A button at the right end of the title row, for the whole box.
+  action?: Press
+}
 
 const clamp = (value: number, low: number, high: number): number =>
   Math.min(Math.max(value, low), high)
@@ -734,7 +747,7 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'questions',
       description:
-        "Keeps the Open questions box of the user's sticky board right. `add`: questions you have asked the user and still need answered, each worded to make sense on its own. `resolve`: the ids of open questions the user has answered or that no longer matter. Answers with the questions still open and their ids.",
+        "Keeps the Open questions box of the user's sticky board right. `add`: questions you have asked the user and still need answered, each worded to make sense on its own. `resolve`: the ids of open questions the user has answered or that no longer matter, including an action auto mode blocked that you no longer need. Answers with the questions still open and their ids.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -1000,10 +1013,9 @@ export const register: Register = on => {
       addTo(
         {
           ...value,
-          // A refused action leaves once it runs or the person presses its ○, not on the model's word.
-          open: value.open.filter(
-            one => one.blocked !== undefined || !resolve.includes(one.id.toLowerCase()),
-          ),
+          // A refused action leaves on the model's word too: once it stops needing that action, no
+          // retry will ever run it and clear the entry by itself.
+          open: value.open.filter(one => !resolve.includes(one.id.toLowerCase())),
         },
         add,
         at,
@@ -1011,13 +1023,12 @@ export const register: Register = on => {
         e.tool_use_id,
       ),
     )
-    const asked = open.filter(one => one.blocked === undefined)
-
+    // Refused actions too: the model needs their ids to resolve them.
     return {
       result:
-        asked.length === 0
+        open.length === 0
           ? 'No open questions.'
-          : asked.map(one => `${one.id.toUpperCase()}: ${one.text}`).join('\n'),
+          : open.map(one => `${one.id.toUpperCase()}: ${one.text}`).join('\n'),
     }
   })
 
@@ -1262,8 +1273,9 @@ export const register: Register = on => {
       }
     }
 
-    // A refused action is the person's to approve in /permissions, not the model's to resolve.
-    const open = (await read($, questions)).open.filter(one => one.blocked === undefined)
+    // Refused actions too: the person may have just approved one, and the model resolves it once it
+    // has run or is no longer needed.
+    const { open } = await read($, questions)
 
     // The model sees the open questions as the person replies, the moment it can tell which they answered.
     if (open.length > 0) {
@@ -1653,6 +1665,27 @@ export const register: Register = on => {
         note: open.length === 0 ? '' : `${open.length} · ${CHECK} answered · ↑ scroll back`,
         empty: 'No open questions.',
         lines: questionLines,
+        ...(open.length === 0
+          ? {}
+          : {
+              action: {
+                key: 'questions-close-all',
+                label: CLOSE_ALL,
+                run: async () => {
+                  // NOTE: only the entries the board held when this button was drawn: one added just
+                  // before the press, which the person has not seen yet, stays.
+                  // By label, time and text together: labels start over after /clear, so a label
+                  // alone could match a newer entry that reused it.
+                  const identity = (one: Question) => `${one.id}\n${one.at}\n${one.text}`
+                  const seen = new Set(open.map(identity))
+                  await update($, questions, value => ({
+                    ...value,
+                    open: value.open.filter(one => !seen.has(identity(one))),
+                  }))
+                  await update($, offsets, value => ({ ...whole(value), questions: 0 }))
+                },
+              },
+            }),
       },
       {
         name: 'answers',
@@ -1660,6 +1693,25 @@ export const register: Register = on => {
         note: answered.length === 0 ? '' : `${answered.length} · ${CHECK} done · ↑ scroll back`,
         empty: 'No answered questions yet.',
         lines: answerLines,
+        ...(answered.length === 0
+          ? {}
+          : {
+              action: {
+                key: 'answers-close-all',
+                label: CLOSE_ALL,
+                run: async () => {
+                  // NOTE: only the entries the board held when this button was drawn: one Claude adds
+                  // just before the press, which the person has not seen yet, stays.
+                  const seen = new Set(answered.map(one => one.rowId))
+                  await update($, answers, value => ({
+                    ...value,
+                    list: value.list.filter(one => !seen.has(one.rowId)),
+                  }))
+                  // The next entries start at the top of the box, not at where it was scrolled to.
+                  await update($, offsets, value => ({ ...whole(value), answers: 0 }))
+                },
+              },
+            }),
       },
       {
         name: 'design',
@@ -1720,6 +1772,14 @@ export const register: Register = on => {
               [box.name]: clamp(Math.min(whole(value)[box.name], shown.max) + by, 0, shown.max),
             }))
 
+          // NOTE: a box too narrow for the title and the button beside it leaves the button out:
+          // drawn anyway, it ran into the box's right border (seen live at 87 columns, three boxes).
+          const action =
+            box.action !== undefined &&
+            boxColumns - 4 >= box.title.length + 2 + CLOSE_ALL_COLUMNS
+              ? box.action
+              : undefined
+
           // Beside the title label, the note gives way first: squeezed, the label would wrap onto a
           // second row in a narrow box.
           return (
@@ -1740,6 +1800,12 @@ export const register: Register = on => {
                   {' '}
                   {box.note}
                 </Text>
+                {action !== undefined && <Box flexGrow={1} />}
+                {action !== undefined && (
+                  <Box flexShrink={0} marginLeft={1}>
+                    <Button key={action.key} label={action.label} onPress={action.run} />
+                  </Box>
+                )}
               </Box>
               {shown.above > 0 && (
                 <Button
